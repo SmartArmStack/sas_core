@@ -25,5 +25,5 @@
 
 namespace sas
 {
-    using namespace marinholab::sas::core;
+using namespace marinholab::sas::core;
 }
