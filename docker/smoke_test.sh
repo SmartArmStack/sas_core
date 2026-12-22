@@ -4,8 +4,8 @@
 # Runs inside the docker environment provided by docker/compose.yml:
 #   [1/4] colcon build of the wrapper package
 #   [2/4] Python shim smoke test (sas_core -> marinholab.sas.core)
-#   [3/4] C++ compatibility-header consumer compiled against the installed
-#         libmarinholab_sas_core (legacy include path + namespace sas)
+#   [3/4] C++ downstream package: find_package(sas_core), each compatibility
+#         header on its own, and the names in the legacy namespace sas
 #   [4/4] C++ namespace-ambiguity regression test (downstream-style consumer
 #         with `using namespace rclcpp;` + bare `Clock` in `namespace sas`)
 #
@@ -23,31 +23,87 @@ echo '=== [2/4] Python shim smoke test ==='
 source install/setup.bash
 python3 sas_core/scripts/sas_core_smoke_test.py
 
-echo '=== [3/4] C++ compatibility header + installed library test ==='
-# Wrapper-installed compat headers and the .deb-installed shared library.
+echo '=== [3/4] C++ downstream package with the compatibility headers ==='
 SAS_INC=/root/sas_core_devel/src/install/sas_core/include
-LIBDIR="$(dirname "$(ldconfig -p | awk '/libmarinholab_sas_core\.so/ {print $NF; exit}')")"
-echo "using headers: ${SAS_INC}"
-echo "using library: ${LIBDIR}"
+CONSUMER=/tmp/sas_core_consumer
+mkdir -p "${CONSUMER}"
 
-cat > /tmp/sas_core_compat_test.cpp <<'CPP'
-#include <sas_core/sas_clock.hpp>
+cat > "${CONSUMER}/CMakeLists.txt" <<'CMAKE'
+cmake_minimum_required(VERSION 3.16)
+project(consumer CXX)
+find_package(sas_core REQUIRED)
+# Each header has to work without the others, so each one has its own source file.
+foreach(HEADER ${HEADERS})
+    string(MAKE_C_IDENTIFIER ${HEADER} NAME)
+    file(WRITE ${CMAKE_BINARY_DIR}/${NAME}.cpp "#include <${HEADER}>\nusing namespace sas;\n")
+    list(APPEND SOURCES ${CMAKE_BINARY_DIR}/${NAME}.cpp)
+endforeach()
+add_executable(consumer main.cpp ${SOURCES})
+target_link_libraries(consumer sas_core::sas_core)
+CMAKE
+
+cat > "${CONSUMER}/main.cpp" <<'CPP'
+#include <atomic>
 #include <iostream>
+#include <memory>
+#include <stdexcept>
+
+#include <sas_core/eigen3_std_conversions.hpp>
+#include <sas_core/examples/sas_robot_driver_example.hpp>
+#include <sas_core/sas_clock.hpp>
+#include <sas_core/sas_core.hpp>
+#include <sas_core/sas_object.hpp>
+#include <sas_core/sas_robot_driver.hpp>
+#include <sas_core/sas_shutdown_signaler.hpp>
+#include <sas_core/sas_thread_manager.hpp>
+
+class Consumer : private sas::Object
+{
+public:
+    Consumer() : sas::Object("sas::Consumer") {}
+};
 
 int main()
 {
-    sas::Clock c(0.01);
-    c.init();
-    c.update_and_sleep();
-    std::cout << "C++ compat OK, elapsed=" << c.get_elapsed_time_sec() << std::endl;
+    const Consumer consumer;
+    sas::Clock clock(0.01);
+    clock.init();
+    clock.update_and_sleep();
+    std::cout << "elapsed=" << clock.get_elapsed_time_sec()
+              << " mean=" << clock.get_statistics(sas::Statistics::Mean, sas::Clock::TimeType::Idle) << std::endl;
+
+    std::atomic_bool stop{false};
+    const auto shutdown_signaler = std::make_shared<sas::ShutdownSignaler>(&stop);
+    sas::RobotDriverExampleConfiguration configuration;
+    configuration.joint_limits = {sas::std_vector_double_to_vectorxd({-1.0, -1.0}),
+                                  sas::std_vector_double_to_vectorxd({1.0, 1.0})};
+    configuration.initial_joint_positions = sas::concatenate(Eigen::VectorXd::Zero(1), Eigen::VectorXd::Ones(1));
+    const std::shared_ptr<sas::RobotDriver> driver =
+        std::make_shared<sas::RobotDriverExample>(configuration, shutdown_signaler);
+    driver->connect();
+    driver->initialize();
+    if (driver->get_joint_positions() != configuration.initial_joint_positions)
+        throw std::runtime_error("The example driver has other joint positions.");
+    driver->deinitialize();
+    driver->disconnect();
+
+    std::atomic_int calls{0};
+    {
+        sas::ThreadManager thread_manager("consumer", 0.001, [&calls]() { calls++; });
+        thread_manager.start();
+        while (calls == 0)
+            clock.update_and_sleep();
+    }
+    std::cout << "C++ compat OK" << std::endl;
     return 0;
 }
 CPP
 
-g++ /tmp/sas_core_compat_test.cpp -o /tmp/sas_core_compat_test \
-    -I"${SAS_INC}" -L"${LIBDIR}" -lmarinholab_sas_core \
-    -Wl,-rpath,"${LIBDIR}"
-/tmp/sas_core_compat_test
+HEADERS="$(cd sas_core/include && find sas_core -name '*.hpp' | sort | paste -sd ';')"
+echo "headers: ${HEADERS}"
+cmake -S "${CONSUMER}" -B "${CONSUMER}/build" -DHEADERS="${HEADERS}"
+cmake --build "${CONSUMER}/build"
+"${CONSUMER}/build/consumer"
 
 echo '=== [4/4] C++ namespace-ambiguity regression test (downstream-style) ==='
 # Reproduces SmartArmStack/smart_arm_stack_ROS2 PPA build failure:
