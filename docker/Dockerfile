@@ -3,7 +3,7 @@ LABEL authors="murilomarinho"
 SHELL ["/bin/bash", "-c"]
 ENV BASH_ENV="/etc/bash_env"
 
-RUN sudo apt-get update && sudo apt-get upgrade -y
+RUN sudo apt-get update && sudo apt-get upgrade --with-new-pkgs -y
 
 # Remove the legacy monolithic sas_core package shipped by the base image;
 # it would otherwise shadow this thin wrapper.
