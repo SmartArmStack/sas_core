@@ -38,12 +38,9 @@ in the provided docker environment both are already installed.
 ## Installation
 
 ```bash
-# C++ core (until the .deb is published to an apt repository, build it from source):
-sudo add-apt-repository ppa:dqrobotics-dev/development
-sudo apt-get update
-sudo apt-get install -y libdqrobotics
-#   then build sas_cpp with dpkg-buildpackage and dpkg -i the result,
-#   or simply: sudo apt-get install libmarinholab-sas-core  (once published)
+# C++ core, from the apt repository of the SmartArmStack
+# (https://github.com/MarinhoLab/sas_cpp#installation shows how to add it):
+sudo apt-get install -y libmarinholab-sas-core
 
 # Python bindings:
 python3 -m pip install marinholab-sas-core
