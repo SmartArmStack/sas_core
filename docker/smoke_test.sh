@@ -9,10 +9,9 @@
 #   [4/4] C++ namespace-ambiguity regression test (downstream-style consumer
 #         with `using namespace rclcpp;` + bare `Clock` in `namespace sas`)
 #
-# Note on CI gating: the `run` step uses `docker compose up`, which does not
-# propagate the container's exit code. The checks here are therefore
-# informational in CI today; run this script manually (or via
-# `docker compose run --rm sas_core`) to get a real pass/fail signal.
+# CI runs this with `docker compose up --abort-on-container-failure`, so a
+# failing check fails the build. Plain `docker compose up` exits 0 even when
+# a check fails.
 set -e
 
 cd /root/sas_core_devel/src/
